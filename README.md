@@ -2,7 +2,7 @@
 
 # Rescaling OLS-Merged Adapters To Improve Personalized Image Generation
 
-[![Paper](http://img.shields.io/badge/paper-arxiv.2511.16309-B31B1B.svg)]([https://arxiv.org/pdf/2511.16309](https://arxiv.org/pdf/2611.22969))
+[![Paper](https://img.shields.io/badge/paper-arxiv.2611.22969-B31B1B.svg)](https://arxiv.org/pdf/2611.22969)
 
 <br/>
 
