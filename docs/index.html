@@ -1,0 +1,1307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rescaling OLS-Merged Adapters</title>
+<meta name="description" content="OLS-based adapter merging shrinks every merged subject. Rescaling the merged update by one factor restores them, with 30 DreamBooth LoRAs in one SD3.5 or FLUX model.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rescaling OLS-Merged Adapters To Improve Personalized Image Generation">
+<meta property="og:description" content="OLS-based adapter merging shrinks every merged subject. Rescaling the merged update restores them, with 30 DreamBooth LoRAs in one SD3.5 or FLUX model.">
+<meta property="og:url" content="https://explainableml.github.io/ols-merging/">
+<meta property="og:image" content="https://explainableml.github.io/ols-merging/static/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%235a005b'/%3E%3Ctext x='16' y='23' font-family='Georgia,serif' font-style='italic' font-size='22' text-anchor='middle' fill='%23fff'%3E%CE%B3%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="static/data.js"></script>
+<script>
+// retry images that fail to load (a busy server can drop requests when many load at once)
+document.addEventListener("error", function (e) {
+  var im = e.target;
+  if (!im || im.tagName !== "IMG" || !im.src) return;
+  var n = +(im.dataset.retry || 0);
+  if (n >= 4) return;
+  im.dataset.retry = n + 1;
+  var base = im.src.split("?r=")[0];
+  setTimeout(function () { if (im.src.split("?r=")[0] === base) im.src = base + "?r=" + (n + 1); }, 300 * (n + 1));
+}, true);
+</script>
+<style>
+:root {
+  --paper: #f7f7f5;
+  --surface: #ffffff;
+  --ink: #17161b;
+  --ink-2: #4a4851;
+  --ink-3: #75737c;
+  --rule: #e2e1de;
+  --plum: #5a005b;
+  --plum-soft: #efe6ef;
+  --slate: #6c7887;
+  --focus: #8a3a8b;
+  --heat-0: 247,247,245;
+  --heat-1: 90,0,91;
+  --t1: #dd6b66; --t2: #6f9be0; --t3: #e3a23b; --t4: #6aae6a;
+  --f-proj: #aec3e8; --f-rbox: #fdf9e8; --f-circ: #dde1ea; --f-ols: #3d6fb4; --f-scl: #1c3a73;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #1b1a1e; --surface: #232227; --ink: #ecebef; --ink-2: #bdbbc3; --ink-3: #8f8d96;
+    --rule: #34333a; --plum: #d6a4d7; --plum-soft: #3a2a3b; --slate: #8d99a8; --focus: #e2b6e3;
+    --heat-0: 35,34,39; --heat-1: 226,170,227;
+    --t1: #dd6b66; --t2: #6f9be0; --t3: #e3a23b; --t4: #6aae6a;
+    --f-proj: #33445f; --f-rbox: #37342a; --f-circ: #2b3243; --f-ols: #6f9be0; --f-scl: #b9cdf2;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #1b1a1e; --surface: #232227; --ink: #ecebef; --ink-2: #bdbbc3; --ink-3: #8f8d96;
+  --rule: #34333a; --plum: #d6a4d7; --plum-soft: #3a2a3b; --slate: #8d99a8; --focus: #e2b6e3;
+  --heat-0: 35,34,39; --heat-1: 226,170,227;
+  --t1: #dd6b66; --t2: #6f9be0; --t3: #e3a23b; --t4: #6aae6a;
+    --f-proj: #33445f; --f-rbox: #37342a; --f-circ: #2b3243; --f-ols: #6f9be0; --f-scl: #b9cdf2;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+section[id] { scroll-margin-top: 8px; }
+.toc { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 22px; margin-top: 22px; font-size: 14.5px; }
+.toc a { color: var(--ink-3); text-decoration: none; }
+.toc a:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--plum); text-underline-offset: 4px; }
+body {
+  margin: 0; overflow-x: clip; background: var(--paper); color: var(--ink);
+  font: 400 19px/1.62 "Newsreader", Georgia, serif;
+  font-optical-sizing: auto;
+}
+img { display: block; max-width: 100%; }
+a { color: inherit; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--plum); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ui { font-family: "Instrument Sans", system-ui, sans-serif; font-feature-settings: "tnum"; }
+
+:root { --col: 880px; --text: 720px; }
+.wrap { max-width: calc(var(--col) + 56px); margin: 0 auto; padding: 0 28px; }
+.text { max-width: 680px; }
+
+/* header */
+header.wrap { padding-top: 72px; padding-bottom: 40px; text-align: center; }
+h1 {
+  font-weight: 500; font-size: clamp(32px, 5vw, 58px); line-height: 1.08;
+  letter-spacing: -0.018em; margin: 0 auto 24px; max-width: 18em;
+}
+.authors { font-size: 21px; margin: 0; }
+.authors sup, .affil sup { font-size: 11px; color: var(--ink-3); margin-left: 1px; }
+.affil { font-size: 15px; color: var(--ink-3); margin: 6px 0 0; display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 22px; }
+.links { display: flex; justify-content: center; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+.links span, .links a {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500;
+  padding: 8px 18px; border-radius: 999px; background: var(--ink); color: var(--paper); opacity: .5; cursor: default;
+}
+.links a { opacity: 1; cursor: pointer; text-decoration: none; }
+.links a:hover { background: var(--plum); }
+.authors a { color: inherit; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.authors a:hover { text-decoration-color: var(--plum); }
+.links span i { font-style: normal; font-weight: 400; font-size: 12.5px; opacity: .8; }
+.links svg { width: 16px; height: 16px; fill: currentColor; }
+
+/* hero mosaic */
+.hero { padding-bottom: 20px; }
+.herogrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr); gap: 22px; align-items: start; }
+.big { margin: 0; }
+.big figcaption { font-size: 14px; color: var(--ink-3); margin-top: 10px; line-height: 1.45; }
+.wipe > img { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.wipe > img.over { position: absolute; top: 0; left: 0; height: 100%; }
+.wipe .refpin {
+  position: absolute; left: auto; top: auto; right: 12px; bottom: 12px; width: 22%; aspect-ratio: 1; object-fit: cover;
+  border: 2px solid #fff; border-radius: 4px; box-shadow: 0 1px 6px rgba(0,0,0,.3); pointer-events: none;
+}
+.mosaic { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; border-radius: 6px; overflow: hidden; }
+.tile { position: relative; aspect-ratio: 1; padding: 0; border: 0; background: var(--rule); cursor: pointer; overflow: hidden; }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tile .b { opacity: 0; transition: opacity 420ms ease; transition-delay: var(--d, 0ms); }
+.mosaic.on .tile .b { opacity: 1; }
+.tile .nm {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 6px 4px; font-size: 11px; line-height: 1.2; color: #fff;
+  background: linear-gradient(transparent, rgba(0,0,0,.62)); opacity: 0; transition: opacity 150ms; text-align: left;
+}
+.tile:hover .nm, .tile:focus-visible .nm { opacity: 1; }
+.tile .ref {
+  position: absolute; top: 4px; right: 4px; left: auto; width: 34%; height: auto; aspect-ratio: 1; border-radius: 3px; border: 1.5px solid #fff;
+  opacity: 0; transition: opacity 150ms; box-shadow: 0 1px 4px rgba(0,0,0,.3);
+}
+.tile:hover .ref, .tile:focus-visible .ref { opacity: 1; }
+
+.switchrow { display: flex; align-items: center; gap: 18px; margin-top: 16px; flex-wrap: wrap; }
+.switch {
+  display: inline-grid; grid-template-columns: 1fr 1fr; position: relative; padding: 3px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--rule); font-size: 15px;
+}
+.switch button {
+  position: relative; z-index: 1; border: 0; background: none; padding: 8px 18px; border-radius: 999px; cursor: pointer;
+  color: var(--ink-3); white-space: nowrap; transition: color 200ms;
+}
+.switch button[aria-pressed="true"] { color: var(--paper); }
+.switch .pill {
+  position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px;
+  background: var(--ink); transition: transform 260ms cubic-bezier(.3,.7,.2,1), background 260ms;
+}
+.switch.on .pill { transform: translateX(100%); background: var(--plum); }
+.switchrow .cap { font-size: 14px; color: var(--ink-3); max-width: 560px; line-height: 1.45; margin: 0; }
+
+/* sections */
+section.wrap { padding-top: 96px; padding-bottom: 8px; }
+.shead { max-width: var(--text); margin: 0 auto 32px; }
+.shead h2 { text-align: center; margin-bottom: 18px; }
+h2 { font-weight: 500; font-size: 32px; line-height: 1.15; letter-spacing: -0.01em; margin: 0 0 14px; }
+p { margin: 0 0 16px; text-wrap: pretty; }
+h1, h2, h3 { text-wrap: balance; }
+.lede { font-size: 23px; line-height: 1.5; color: var(--ink); max-width: 760px; margin-top: 40px; }
+.note { font-size: 14px; color: var(--ink-3); line-height: 1.5; }
+.m { white-space: nowrap; }
+
+/* segmented control */
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 7px; padding: 2px; background: var(--surface); font-size: 14px; }
+.seg button { border: 0; background: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; color: var(--ink-3); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.ctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; color: var(--ink-3); margin: 18px 0 14px; }
+
+/* explorer */
+.strip { display: flex; gap: 6px; overflow-x: auto; padding: 4px 2px 10px; scrollbar-width: thin; }
+.strip button {
+  flex: 0 0 auto; width: 58px; padding: 0; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer;
+}
+.strip button img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; opacity: .72; transition: opacity 120ms; }
+.strip button:hover img { opacity: 1; }
+.strip button[aria-current="true"] { border-color: var(--plum); }
+.strip button[aria-current="true"] img { opacity: 1; }
+
+.xp { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 22px; margin-top: 10px; align-items: start; }
+.xp .who img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+.xp .who h3 { font-weight: 500; font-size: 22px; margin: 12px 0 2px; }
+.xp .who .sc { font-size: 14px; color: var(--ink-2); line-height: 1.6; }
+.xp .who .sc b { font-weight: 600; color: var(--plum); }
+.wipe { position: relative; user-select: none; -webkit-user-select: none; border-radius: 6px; overflow: hidden; cursor: ew-resize; }
+.wipe .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; background: var(--paper); }
+.wipe .grid img { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--rule); }
+.wipe .over { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--x, 50%)); }
+.wipe .bar { position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); pointer-events: none; }
+.wipe .knob {
+  position: absolute; top: 50%; left: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.3); display: grid; place-items: center; color: #222; font-size: 15px;
+}
+.wipe .tag { position: absolute; top: 10px; font-size: 13px; padding: 3px 9px; border-radius: 5px; background: rgba(20,20,24,.72); color: #fff; pointer-events: none; }
+.wipe .tag.l { left: 10px; }
+.wipe .tag.r { right: 10px; background: rgba(90,0,91,.86); }
+.wipe input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; margin: 0; touch-action: pan-y; }
+.wipe:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.xkey { font-size: 14px; color: var(--ink-3); margin: 0 0 10px; line-height: 1.7; }
+.xkey .tag { font-size: 13px; padding: 2px 8px; border-radius: 5px; background: rgba(20,20,24,.72); color: #fff; }
+.xkey .tag.r { background: rgba(90,0,91,.86); }
+.xwipe { position: relative; user-select: none; -webkit-user-select: none; cursor: ew-resize; touch-action: pan-y; }
+.xwipe:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 4px; }
+.xwipe .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+.xwipe .cell { position: relative; aspect-ratio: 1; overflow: hidden; background: var(--rule); border-radius: 2px; }
+.xwipe .cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.xwipe .cell img.b { clip-path: inset(0 0 0 var(--x, 50%)); }
+.xwipe .cell i b {
+  position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.3); display: grid; place-items: center; color: #222; font: 400 12px/1 system-ui, sans-serif;
+}
+.xwipe .cell i { position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.2); pointer-events: none; }
+.xwipe input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.prompts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; font-size: 13px; color: var(--ink-3); margin-top: 6px; }
+.prompts span { padding: 0 2px; line-height: 1.3; }
+
+/* K sweep */
+.kgrid { display: grid; grid-template-columns: 124px repeat(7, minmax(0, 1fr)); gap: 4px; align-items: center; }
+.kgrid .lab { font-size: 14px; color: var(--ink-2); padding-right: 12px; line-height: 1.3; }
+.kgrid img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; background: var(--rule); border-radius: 2px; }
+.kgrid .hd { font-size: 13px; color: var(--ink-2); padding: 0 2px 6px; line-height: 1.25; align-self: stretch; display: flex; align-items: center; justify-content: center; text-align: center; text-wrap: balance; }
+.kgrid .hd.side { color: var(--ink-3); }
+.kgrid .hd .sm, .kgrid .mkey { display: none; }
+.kgrid .mkey { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink-3); margin-top: 6px; }
+.opanes { margin: 0 auto; }
+.opanes figure { margin: 0; }
+.opanes figure[hidden] { display: none; }
+.opanes figcaption { font-size: 14px; color: var(--ink-3); margin: 14px 0 10px; }
+.opanes .note { margin-top: 12px; }
+.otabs { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); }
+.otabs .ftabs { border-bottom: 0; margin: 0; }
+.otabs .seg { margin-bottom: 6px; }
+.dctl { display: flex; justify-content: center; margin-top: 14px; }
+.dstrip { margin-top: 10px; padding-bottom: 6px; }
+.mosaic .tile[aria-current="true"] { outline: 2px solid var(--plum); outline-offset: -2px; }
+.kgrid .none { aspect-ratio: 1; display: grid; place-items: center; font-size: 12px; color: var(--ink-3); border: 1px dashed var(--rule); text-align: center; padding: 4px; }
+.mctl { justify-content: center; margin: 18px 0 0; }
+.xblock { margin-top: 72px; }
+.xh { font-weight: 500; font-size: 24px; line-height: 1.2; text-align: center; margin: 0 0 14px; }
+.kplot { margin: 8px 0 0; }
+.kpair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px; }
+.kt { font-size: 15px; font-weight: 600; color: var(--ink); margin: 0 0 8px; }
+@media (max-width: 640px) { .kpair { grid-template-columns: minmax(0, 1fr); gap: 28px; } }
+.kplot .note { margin: 14px 0 0; }
+.kplot details { margin-top: 14px; }
+.chart text.kon { fill: var(--ink); font-weight: 600; }
+.kgrid .hd.ours { color: var(--plum); font-weight: 600; }
+.ksplit { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+.chart svg { width: 100%; height: auto; overflow: visible; display: block; }
+.chart text { font-family: "Instrument Sans", system-ui, sans-serif; font-size: 11px; fill: var(--ink-3); }
+.chart .lbl { font-size: 12px; fill: var(--ink-2); }
+.chart .lbl.ours { fill: var(--plum); font-weight: 600; }
+details { margin-top: 28px; font-size: 14px; }
+summary { cursor: pointer; color: var(--ink-2); }
+.tbl { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--ink-3); }
+tr.ours td { color: var(--plum); font-weight: 600; }
+tr.grp td { color: var(--ink-3); font-style: italic; border-bottom: 0; padding-top: 12px; }
+
+/* heatmap */
+.why { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 440px); gap: 56px; justify-content: center; align-items: start; }
+.hside .stats { margin-top: 58px; }
+.heat .geocap { margin-top: 6px; }
+.heat svg { width: 100%; max-width: 380px; height: auto; display: block; touch-action: manipulation; }
+.heat .ax, .heat .hbar { max-width: 380px; }
+.hthumb { opacity: .55; transition: opacity 150ms; }
+.hthumb.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .hthumb { transition: none; } }
+.hbar { max-width: 340px; margin: 14px 0 0; }
+.hbar .hg { height: 10px; border-radius: 2px; }
+.hbar .ht { position: relative; height: 18px; font-size: 12px; color: var(--ink-3); }
+.hbar .ht span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
+.hbar .ht span:first-child { transform: none; } .hbar .ht span:last-child { transform: translateX(-100%); }
+.hbcap { margin-top: 4px; }
+.heat .ax { font-size: 12px; color: var(--ink-3); display: flex; justify-content: space-between; margin-top: 6px; }
+.readout { min-height: 3em; font-size: 14px; color: var(--ink-2); margin-top: 8px; line-height: 1.45; }
+.hlink { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 6px; max-width: 420px; }
+.hlink:has(> figure:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 560px; }
+.hlink figure { margin: 0; }
+.hlink img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: var(--rule); outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 150ms; }
+.hlink figure.cur img { outline-color: var(--plum); }
+.hlink figcaption { font-size: 12.5px; color: var(--ink-3); margin-top: 6px; line-height: 1.35; }
+.hlink figure.cur figcaption { color: var(--plum); }
+.hlink figcaption b { font-weight: 600; color: var(--ink); }
+.hlink .hint { grid-column: 1 / -1; font-size: 13px; color: var(--ink-3); margin: 0; }
+.stats { display: grid; grid-template-columns: auto auto; gap: 2px 18px; font-size: 15px; margin: 14px 0 0; width: max-content; }
+.stats dt { color: var(--ink-3); }
+.stats dd { margin: 0; text-align: right; font-weight: 600; }
+
+/* how rescaling works */
+.how { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 44px; align-items: start; margin-top: 20px; }
+.how > div:first-child { max-width: 600px; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; counter-reset: st; }
+.steps li { counter-increment: st; }
+.step { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 12px; width: 100%; padding: 12px 14px; border-radius: 6px; cursor: pointer; border-left: 2px solid transparent; transition: background 150ms; }
+.step::before { content: counter(st); grid-row: 1 / span 2; font: 500 13px/1 "Instrument Sans", system-ui, sans-serif; color: var(--ink-3); width: 22px; height: 22px; border: 1px solid var(--rule); border-radius: 50%; display: grid; place-items: center; margin-top: 2px; }
+.step .k { font-size: 18px; color: var(--ink-3); overflow-x: auto; overflow-y: hidden; }
+.step .k .katex { white-space: nowrap; }
+.step .t { display: none; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); margin-top: 8px; }
+.step:hover { background: var(--surface); }
+.step:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.step[aria-pressed="true"] { background: var(--surface); border-left-color: var(--plum); }
+.step[aria-pressed="true"]::before { background: var(--plum); border-color: var(--plum); color: var(--paper); }
+.step[aria-pressed="true"] .k { color: var(--ink); }
+.step[aria-pressed="true"] .t { display: block; }
+.geo svg { width: 100%; height: auto; display: block; background: var(--surface); border-radius: 8px; }
+.geo .s-y, .geo .s-h, .geo .s-a { stroke-width: 2.4; stroke-linecap: round; }
+.s-y { stroke: var(--ink-2); } .f-y { fill: var(--ink-2); }
+.s-h { stroke: var(--f-ols); } .f-h { fill: var(--f-ols); }
+.s-a { stroke: var(--f-scl); } .f-a { fill: var(--f-scl); }
+.g-dash { stroke: var(--ink-3); stroke-width: 1.3; stroke-dasharray: 4 4; }
+.g-circ { fill: none; stroke: var(--rule); stroke-width: 1.4; }
+.g-right { fill: none; stroke: var(--ink-3); stroke-width: 1.1; }
+.g-lab { font: 13px "Instrument Sans", system-ui, sans-serif; fill: var(--ink-3); }
+.g-it { font: italic 19px "Newsreader", Georgia, serif; fill: var(--ink-2); }
+.g-it.c-h { fill: var(--f-ols); } .g-it.c-a { fill: var(--f-scl); } .g-it.c-3 { fill: var(--ink-3); font-size: 16px; }
+#geo [data-v] { transition: opacity 350ms; }
+.geocap { font-size: 13px; color: var(--ink-3); margin: 8px 0 0; }
+.geoctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; color: var(--ink-3); transition: opacity 250ms; }
+.geoctl input { flex: 1 1 140px; accent-color: var(--f-ols); }
+.geoctl[aria-disabled="true"] { opacity: 0; visibility: hidden; }
+.gread { font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 15ch; }
+.next { margin-top: 14px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); padding: 7px 14px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+.next:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { #geo [data-v], .geoctl, .step, #how .step { transition: none; } }
+.how[hidden] { display: none; }
+.ftabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; border-bottom: 1px solid var(--rule); }
+.ftabs button { border: 0; background: none; padding: 10px 14px; margin-bottom: -1px; font-size: 15px; color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; }
+.ftabs .sm { display: none; }
+.ftabs button:hover { color: var(--ink); }
+.ftabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--plum); font-weight: 500; }
+.ftabs button:focus-visible { outline: 2px solid var(--plum); outline-offset: -2px; }
+.how .geo, .how .ich { position: sticky; top: max(24px, calc(50vh - 260px)); }
+.phead { font-weight: 500; font-size: 20px; margin: 40px 0 0; }
+#how .shead + .phead { margin-top: 8px; }
+#how .steps { gap: 0; }
+#how .steps li { padding-bottom: 16vh; }
+#how .steps li:last-child { padding-bottom: 6vh; }
+#how .step .t { display: block; }
+#how .step { opacity: .5; transition: opacity .3s; }
+#how .step[aria-pressed="true"] { opacity: 1; }
+/* full-bleed band for the method section */
+#how { position: relative; isolation: isolate; padding-bottom: 52px; margin-top: 72px; }
+#how::before { content: ""; position: absolute; inset: 0 calc(50% - 50vw); background: var(--surface); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); z-index: -1; }
+#how .geo svg, #how .ich svg { background: var(--paper); }
+#how .step:hover, #how .step[aria-pressed="true"] { background: var(--paper); }
+#how .seg, #how .next { background: var(--paper); }
+/* panel (a), colours from the paper's TikZ figure */
+#arch text { font-family: "Instrument Sans", system-ui, sans-serif; white-space: pre; }
+.f-txt { font-size: 16px; fill: var(--ink); }
+.f-big { font-size: 17px; }
+.f-math { font-size: 17px; font-style: italic; fill: var(--ink); }
+.f-pt { stroke: var(--ink); stroke-width: .7; }
+.f-proj { fill: var(--f-proj); stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.f-rbox { fill: var(--f-rbox); stroke: var(--ink); stroke-width: 1.2; }
+.f-neck { stroke: var(--ink-3); stroke-width: 1.2; }
+.f-knob { fill: var(--f-circ); stroke: var(--f-scl); stroke-width: 2.4; }
+.f-knobline { stroke: var(--f-scl); stroke-width: 2.8; }
+.f-knobt { font-size: 22px; font-style: italic; fill: var(--f-scl); }
+.f-ols { stroke: var(--f-ols); stroke-linecap: round; } .f-olsf { fill: var(--f-ols); } .f-olsd { fill: var(--f-ols); stroke: var(--paper); stroke-width: 1.5; }
+.f-scl { stroke: var(--f-scl); stroke-linecap: round; } .f-sclf { fill: var(--f-scl); } .f-scld { fill: var(--f-scl); stroke: var(--paper); stroke-width: 1.5; }
+.f-ols-t { fill: var(--f-ols); } .f-scl-t { fill: var(--f-scl); }
+#arch [data-a] { transition: opacity 600ms ease; }
+.f-tick { stroke: var(--ink); stroke-width: 2.5; stroke-dasharray: 5 3; }
+@media (prefers-reduced-motion: reduce) { #arch [data-a] { transition: none; } }
+.how2 .step .k { font: 500 17px "Instrument Sans", system-ui, sans-serif; }
+.ich .ctl { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.ich svg { width: 100%; height: auto; display: block; background: var(--surface); border-radius: 8px; }
+.c-grid { stroke: var(--rule); stroke-width: 1; }
+.c-tick { font: 12px "Instrument Sans", system-ui, sans-serif; fill: var(--ink-3); }
+.c-ax { font: 13px "Instrument Sans", system-ui, sans-serif; fill: var(--ink-3); }
+.c-trail { fill: none; stroke: var(--f-ols); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.c-arrow { stroke: var(--f-scl); stroke-width: 2.2; }
+.c-pt { fill: var(--f-ols); stroke: var(--surface); stroke-width: 1.5; }
+.c-pt.a { fill: var(--f-scl); }
+.c-err { stroke: var(--f-ols); stroke-width: 1.2; } .c-err.a { stroke: var(--f-scl); }
+.c-lab { font: 13px "Instrument Sans", system-ui, sans-serif; fill: var(--f-ols); }
+.c-lab.a { fill: var(--f-scl); font-weight: 600; }
+.c-probe { fill: none; stroke: var(--ink); stroke-width: 1.6; }
+#ich [data-c] { transition: opacity 350ms; }
+@media (prefers-reduced-motion: reduce) { #ich [data-c] { transition: none; } }
+
+/* other tasks */
+.tasks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 36px; margin-top: 30px; }
+.task h3 { font-weight: 500; font-size: 17px; margin: 0 0 26px; }
+.bars { position: relative; display: flex; gap: 12px; align-items: flex-end; height: 170px; margin-left: 32px; border-bottom: 1px solid var(--ink-3); }
+.bars .gl { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--rule); }
+.bars .gl b { position: absolute; right: calc(100% + 6px); top: -9px; font-weight: 400; font-size: 12.5px; color: var(--ink-3); }
+.bars .g { flex: 1; display: flex; gap: 2px; align-items: flex-end; height: 100%; }
+.bars .v { flex: 1; position: relative; border-radius: 2px 2px 0 0; }
+.bars .v.a { background: var(--plum); }
+.bars .v.b { background: var(--slate); opacity: .55; }
+.bars .v span { position: absolute; top: -19px; left: -6px; right: -6px; text-align: center; font-size: 13px; color: var(--ink-2); }
+.bars-x { display: flex; gap: 12px; margin-left: 32px; font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.bars-x span { flex: 1; text-align: center; line-height: 1.2; }
+.key { display: flex; justify-content: center; gap: 6px 22px; flex-wrap: wrap; font-size: 14.5px; color: var(--ink-3); margin-top: 6px; }
+.key i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* bibtex */
+pre {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 16px 18px; overflow-x: auto;
+  font: 13px/1.55 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink-2); margin: 0;
+}
+.bibbox { position: relative; max-width: var(--text); margin: 0 auto; }
+.bibbox .copy { position: absolute; top: 10px; right: 10px; }
+.copy { border: 1px solid var(--rule); background: var(--surface); border-radius: 6px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+footer.wrap { margin: 0 auto; padding-top: 64px; padding-bottom: 48px; font-size: 14px; color: var(--ink-3); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+footer a { color: var(--ink-2); }
+
+@media (max-width: 960px) {
+  .ksplit, .why, .how { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .hside .stats { margin-top: 0; }
+  .how .geo, .how .ich { order: -1; position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 8px 0 6px; margin: 0 -4px; padding-inline: 4px; }
+  .how2 > div:first-child > p { order: -2; }
+  #how .geo svg, #how .ich svg { max-height: 40vh; width: auto; max-width: 100%; margin: 0 auto; }
+  #how .geocap { font-size: 12px; }
+  #how .steps li { padding-bottom: 14vh; }
+  .how > div:first-child { display: contents; }
+  .step .k { font-size: 16px; }
+  .tasks { grid-template-columns: repeat(2, 1fr); }
+  .herogrid { grid-template-columns: minmax(0, 1fr); }
+  .big { max-width: 560px; }
+}
+@media (max-width: 640px) {
+  body { font-size: 17.5px; }
+  .wrap { padding: 0 16px; }
+  header.wrap { padding-top: 40px; }
+  .mosaic { grid-template-columns: repeat(5, 1fr); gap: 2px; }
+  .ftabs { gap: 0; }
+  .ftabs button { padding: 8px 9px; font-size: 14px; }
+  .ftabs .lg { display: none; } .ftabs .sm { display: inline; }
+  .mosaic .tile:nth-child(n+16) { display: none; }
+  .xp { grid-template-columns: minmax(0, 1fr); }
+  .xp .who { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: center; }
+  .xp .who h3 { margin-top: 0; }
+  .xwipe .grid { grid-template-columns: repeat(2, 1fr); }
+  .prompts { display: none; }
+  .kgrid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  .kgrid .corner { display: none; }
+  .kgrid .lab { grid-column: 1 / -1; font-size: 13px; padding: 8px 0 0; }
+  .kgrid .hd { font-size: 10.5px; padding-bottom: 2px; }
+  .kgrid .hd .lg { display: none; }
+  .kgrid .hd .sm { display: inline; }
+  .kgrid .mkey { display: block; }
+  .tasks { gap: 26px 18px; }
+  h2 { font-size: 27px; }
+  .switch { font-size: 14px; }
+  .switch button { padding: 8px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile .b, .switch .pill, .switch button { transition: none; }
+}
+.nw { white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<header class="wrap" id="top">
+  <h1>Rescaling <span class="nw">OLS-Merged</span> Adapters To Improve Personalized Image Generation</h1>
+  <p class="authors"><a href="https://lgirrbach.github.io">Leander Girrbach</a><sup>1,2</sup>, <a href="https://niklasschweiger.github.io">Niklas Schweiger</a><sup>1</sup>, <a href="https://www.eml-munich.de/people/zeynep-akata">Zeynep Akata</a><sup>1,2</sup></p>
+  <p class="affil ui"><span><sup>1</sup>Technical University of Munich and MCML</span><span><sup>2</sup>Helmholtz Munich</span></p>
+  <div class="links ui">
+    <a href="https://arxiv.org/pdf/2611.22969"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1h5.5L13 4.5V15H4zM9 2v3h3"/></svg>Paper</a>
+    <a href="https://arxiv.org/abs/2611.22969"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v2H2zm0 4h12v2H2zm0 4h8v2H2z"/></svg>arXiv</a>
+    <span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.3 3.6l1.1 1.1L3.1 8l3.3 3.3-1.1 1.1L.9 8zm5.4 0L15.1 8l-4.4 4.4-1.1-1.1L12.9 8 9.6 4.7z"/></svg>Code <i>coming soon</i></span>
+  </div>
+  <nav class="toc ui" aria-label="Sections"><a href="#how">Method</a><a href="#why">Interference</a><a href="#k">Results</a><a href="#styles">Comparison</a><a href="#other">Other tasks</a><a href="#bib">BibTeX</a></nav>
+</header>
+
+<div class="wrap hero">
+ <div class="herogrid">
+  <figure class="big">
+    <div class="wipe" id="hwipe" style="--x:100%">
+      <img id="hA" src="static/gen/hero/monster_toy_ssr.webp" alt="Baseline SSR, 30 LoRAs merged: a blue spiky creature instead of the red monster toy">
+      <img class="over" id="hB" src="static/gen/hero/monster_toy_ours.webp" alt="Ours, SSR rescaled by 1/γ, 30 LoRAs merged: the red monster toy">
+      <div class="bar"><span class="knob" aria-hidden="true">&#8596;</span></div>
+      <span class="tag l ui">Baseline (SSR)</span><span class="tag r ui">Ours</span>
+      <img class="refpin" id="hP" src="static/gen/ref/monster_toy.webp" alt="Training photo of the monster toy">
+      <input type="range" id="hr" min="0" max="100" step="0.5" value="100" aria-label="Comparison position, baseline SSR on the left, ours on the right">
+    </div>
+    <figcaption class="ui" id="hcap" aria-live="polite">“A monster toy on top of a wooden floor” with 30 LoRAs merged. Inset: one of the training photos. Drag to compare.</figcaption>
+  </figure>
+  <div>
+  <div class="mosaic" id="mosaic" aria-label="Generated images for 30 subjects from one merged model"></div>
+  <div class="switchrow">
+    <div class="switch ui" id="switch" role="group" aria-label="Merged model">
+      <span class="pill" aria-hidden="true"></span>
+      <button type="button" data-on="0" aria-pressed="true">Baseline (SSR)</button>
+      <button type="button" data-on="1" aria-pressed="false">Ours (SSR + 1/γ)</button>
+    </div>
+    <p class="cap ui">30 LoRAs merged into SD3.5-Medium, with the same prompt and seed for both settings. Each tile shows the prompt where rescaling helps most. Click one to show it in the large image.</p>
+  </div>
+  </div>
+ </div>
+</div>
+
+<section class="wrap" id="abstract">
+  <div class="shead abstract">
+    <h2>Abstract</h2>
+    <p>Merging multiple adapters into a single image generation model reduces deployment costs while preserving diverse task capabilities or personalization modes. State-of-the-art methods such as RegMean, Mix-of-Show, and Subspace Routing fit the outputs of the merged model to those of the individual adapters using ordinary least squares (OLS). We show that this reconstruction objective systematically shrinks task-specific signals whenever the activation distributions of different tasks overlap, producing a merged adapter that is too weak for downstream use. We derive a decomposition that quantifies this shrinkage and propose rescaling the merged update to restore signal strength. On multi-subject personalization with up to 30 merged adapters, rescaling substantially improves subject fidelity over unscaled baselines. Our approach also improves results on style transfer, concept erasure, image classification, and LLM-based text classification.</p>
+  </div>
+</section>
+
+<section class="wrap" id="how">
+  <div class="shead">
+    <h2>Interference in LoRA Merging</h2>
+  </div>
+  <h3 class="phead">(a) The merge</h3>
+  <div class="how how1 scrolly" id="pa" data-p="a">
+    <div>
+      <ol class="steps" id="asteps">
+        <li><button type="button" class="step" data-s="1" aria-pressed="true">
+          <span class="k" data-tex="\Delta W_k = B_k A_k">ΔW_k = B_k A_k</span>
+          <span class="t ui">Each subject has its own LoRA, a down-projection <i>A<sub>k</sub></i> and an up-projection <i>B<sub>k</sub></i>, trained on a few photos. Used on its own, it produces its target output <i>Y<sub>k</sub></i> at full strength.</span></button></li>
+        <li><button type="button" class="step" data-s="2" aria-pressed="false">
+          <span class="k" data-tex="\Delta W(R) = B_{\text{comb}}\, R\, A_{\text{comb}}">ΔW(R) = B_comb R A_comb</span>
+          <span class="t ui">SSR stacks all <i>A<sub>k</sub></i> and all <i>B<sub>k</sub></i> and learns a router <i>R</i> between them, fit by least squares so that the merged layer reproduces every adapter on calibration prompts. The result is still one LoRA. Each output comes out shrunk by γ.</span></button></li>
+        <li><button type="button" class="step" data-s="3" aria-pressed="false">
+          <span class="k" data-tex="R \leftarrow \alpha\, R^\star,\ \ \alpha = 1/\gamma">R ← αR*, α = 1/γ</span>
+          <span class="t ui">Rescaling multiplies the router by one factor, α&nbsp;=&nbsp;1/γ. This restores the average signal strength, and interference grows by the same factor.</span></button></li>
+      </ol>
+    </div>
+    <div class="geo">
+      <svg id="arch" viewBox="0 0 500 500" role="img" aria-labelledby="acap"></svg>
+      <p class="geocap ui" id="acap" aria-live="polite"></p>
+    </div>
+  </div>
+  <h3 class="phead">(b) Why the output shrinks</h3>
+  <div class="how scrolly" id="pb" data-p="b">
+    <div>
+    <ol class="steps" id="steps">
+      <li><button type="button" class="step" data-s="1" aria-pressed="true">
+        <span class="k" data-tex="\min_\theta \textstyle\sum_k \lVert \Delta W(\theta)\,X_k - Y_k \rVert^2">min Σ‖ΔW(θ)X_k − Y_k‖²</span>
+        <span class="t ui">Each LoRA on its own maps its inputs <i>X<sub>k</sub></i> to outputs <i>Y<sub>k</sub></i>. SSR, RegMean and Mix-of-Show fit one merged update that reproduces all of them by least squares. The arrow is the output of one adapter; darker shading means the subject is recovered better.</span></button></li>
+      <li><button type="button" class="step" data-s="2" aria-pressed="false">
+        <span class="k" data-tex="\hat Y_k = \gamma\, Y_k + U_k">Ŷ_k = γ Y_k + U_k</span>
+        <span class="t ui">The adapters' inputs overlap, so the merge cannot hit every target. Its output splits into a part along <i>Y</i>, shrunk by the factor γ, and interference <i>U</i> at a right angle to it. The subject comes out weaker.</span></button></li>
+      <li><button type="button" class="step" data-s="3" aria-pressed="false">
+        <span class="k" data-tex="e = \gamma\,(1-\gamma)">e = γ(1 − γ)</span>
+        <span class="t ui">At the least-squares optimum the error <i>Ŷ</i> − <i>Y</i> is perpendicular to <i>Ŷ</i>, so <i>Ŷ</i> lies on the semicircle over <i>Y</i>. Its height is the interference: as soon as there is any, γ drops below 1. Drag the slider to change how much the adapters overlap.</span></button></li>
+      <li><button type="button" class="step" data-s="4" aria-pressed="false">
+        <span class="k" data-tex="\Delta W \leftarrow \alpha\,\Delta W,\ \ \alpha = 1/\gamma">ΔW ← αΔW, α = 1/γ</span>
+        <span class="t ui">Multiplying the merged update by 1/γ restores the signal to full strength, <span class="nw"><i>Y</i> + <i>U</i>/γ</span>. Interference grows by the same factor, and the model tolerates that better than a weak subject, as panel (c) shows. γ comes in closed form from the calibration data. A line search on validation data is the alternative.</span></button></li>
+    </ol>
+    </div>
+    <div class="geo">
+      <svg id="geo" viewBox="0 0 420 400" role="img" aria-labelledby="geocap">
+        <defs>
+          <radialGradient id="blobg"><stop offset="0" stop-color="var(--t2)" stop-opacity=".45"/><stop offset=".55" stop-color="var(--t2)" stop-opacity=".18"/><stop offset="1" stop-color="var(--t2)" stop-opacity="0"/></radialGradient>
+          <marker id="mk-y" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-y"/></marker>
+          <marker id="mk-h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-h"/></marker>
+          <marker id="mk-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-a"/></marker>
+        </defs>
+        <ellipse id="g-blob" rx="200" ry="50" fill="url(#blobg)"/>
+        <path id="g-circ" class="g-circ"/>
+        <line id="g-gy" class="g-dash"/><line id="g-u" class="g-dash"/><line id="g-ua" class="g-dash"/>
+        <path id="g-right" class="g-right"/>
+        <line id="g-y" class="s-y" marker-end="url(#mk-y)"/>
+        <line id="g-a" class="s-a" marker-end="url(#mk-a)"/>
+        <line id="g-h" class="s-h" marker-end="url(#mk-h)"/>
+        <circle id="g-base" r="3.5" class="f-y"/>
+        <text id="t-base" class="g-lab">base</text>
+        <text id="t-y" class="g-lab g-it">Y</text>
+        <text id="t-h" class="g-lab g-it c-h">Ŷ</text>
+        <text id="t-gy" class="g-lab g-it c-3">γY</text>
+        <text id="t-u" class="g-lab g-it c-3">U</text>
+        <text id="t-a" class="g-lab g-it c-a">αŶ</text>
+        <text id="t-ua" class="g-lab g-it c-3">U/γ</text>
+      </svg>
+      <p class="geocap ui" id="geocap">One adapter's target output <i>Y</i> and what the merged model produces for it.</p>
+      <div class="geoctl ui">
+        <label for="gam">Adapter overlap</label>
+        <input type="range" id="gam" min="0" max="100" step="1" value="55">
+        <span class="gread" id="gread" aria-live="polite"></span>
+      </div>
+    </div>
+  </div>
+  <h3 class="phead">(c) Interference versus signal</h3>
+  <div class="how how2 scrolly" id="pc" data-p="c">
+    <div>
+      <p>We test the two effects separately at <i>K</i> = 30. Recovery is the share of the DINO gap between the base model and each LoRA on its own that the merge closes.</p>
+      <ol class="steps" id="isteps">
+        <li><button type="button" class="step" data-s="1" aria-pressed="true">
+          <span class="k">Plain SSR</span>
+          <span class="t ui">SSR calibrated on generic prompt templates recovers a little more than half of the gap. Its interference energy is 3 to 12 times the energy of the subject's own signal.</span></button></li>
+        <li><button type="button" class="step" data-s="2" aria-pressed="false">
+          <span class="k">Less interference</span>
+          <span class="t ui">Calibrating on four prompt templates over the full sampling trajectory lowers the interference 13 to 47 times. Fitting the router on the test prompts themselves lowers it 20 to 100 times. Recovery changes by at most four points, within the paired standard error.</span></button></li>
+        <li><button type="button" class="step" data-s="3" aria-pressed="false">
+          <span class="k">Full-strength signal</span>
+          <span class="t ui">Rescaling the four-template router by 1/γ, with γ estimated without labels, grows its interference again by a factor of two to three. Recovery rises to 81&nbsp;% on both base models.</span></button></li>
+      </ol>
+    </div>
+    <div class="ich">
+      <div class="ctl ui"><div class="seg" id="iseg"><button type="button" data-m="sd" aria-pressed="true">SD3.5</button><button type="button" data-m="flux" aria-pressed="false">FLUX</button></div></div>
+      <svg id="ich" viewBox="0 0 420 330" role="img" aria-labelledby="iread"></svg>
+      <p class="geocap ui" id="iread" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" id="why">
+  <div class="shead">
+    <h2>Measuring Interference after Merging</h2>
+    <p>Each cell shows how strongly LoRA <i>k</i> acts on prompts for subject <i>i</i> in the merged model, relative to that LoRA on its own. Ideally only the diagonal lights up. SSR keeps interference low but weakens each subject's own LoRA to about a quarter. Rescaling brings it back to about 0.6, with roughly twice the interference.</p>
+  </div>
+  <div class="why">
+    <div class="heat">
+      <div class="ctl ui">
+        <div class="seg" id="hseg"><button type="button" data-h="ta">Task Arithmetic</button><button type="button" data-h="ssr">SSR</button><button type="button" data-h="ssr_gamma" aria-pressed="true">Ours (SSR + 1/γ)</button></div>
+      </div>
+      <svg id="heat" viewBox="0 0 268 268" role="img" aria-label="Routing energy matrix for 10 of the 30 merged subjects, the same 10 as in the paper's Figure 1"></svg>
+      <div class="ax ui"><span>rows: prompt subject <i>i</i></span><span>columns: LoRA <i>k</i></span></div>
+      <div class="hbar ui" aria-hidden="true"><div class="hg" id="hgrad"></div><div class="ht"><span style="left:0">0</span><span style="left:31.6%">0.1</span><span style="left:50%">0.25</span><span style="left:70.7%">0.5</span><span style="left:100%">1 or more</span></div></div>
+      <p class="geocap ui">10 of the 30 merged subjects.</p>
+    </div>
+    <div class="hside">
+      <dl class="stats ui" id="hstats"></dl>
+      <div class="readout ui" id="hread">Hover or tap a cell.</div>
+      <div class="hlink ui" id="hlink" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" id="k">
+  <div class="shead">
+    <h2>Rescaling Makes Merging Robust to More Concepts</h2>
+    <p>As more LoRAs go into one model, weight averaging and least-squares methods lose individual subjects. From 9 to 30 merged LoRAs, SSR + 1/γ loses about .02 DINO on both base models, while RegMean and Mix-of-Show lose about .06. The chart shows DINOv2 similarity to the training photos, averaged over all subjects.</p>
+  </div>
+  <figure class="kplot">
+    <div class="kpair">
+      <div class="chart"><h3 class="kt ui">SD3.5-Medium</h3><svg id="chart1" viewBox="0 0 372 252" role="img" aria-label="DINO score versus number of merged LoRAs on SD3.5-Medium"></svg></div>
+      <div class="chart"><h3 class="kt ui">FLUX.1-dev</h3><svg id="chart0" viewBox="0 0 372 252" role="img" aria-label="DINO score versus number of merged LoRAs on FLUX.1-dev"></svg></div>
+    </div>
+    <figcaption class="note ui" id="chartnote"></figcaption>
+    <details class="ui">
+      <summary>Full results table (DINOv2 and CLIP-I)</summary>
+      <div class="tbl"><table id="tbl"></table></div>
+    </details>
+  </figure>
+</section>
+
+<section class="wrap" id="styles">
+  <div class="shead">
+    <h2>Comparison with Other Merging Methods</h2>
+    <p>Subjects shows any of the 30 subjects on either base model at <i>K</i> = 30, and every <i>K</i> for the monster toy and rc car on SD3.5-Medium. WikiArt styles merges 20 style LoRAs into FLUX.1-dev. Concept erasure merges erasers for bird, cat and frog into SD v1.4, and the merged model should still draw a car.</p>
+  </div>
+  <div class="opanes">
+    <div class="otabs">
+      <div class="ftabs ui" role="tablist" aria-label="Task">
+        <button type="button" role="tab" id="tab-d" aria-controls="pd" aria-selected="true">Subjects</button>
+        <button type="button" role="tab" id="tab-s" aria-controls="ps" aria-selected="false" tabindex="-1">WikiArt styles</button>
+        <button type="button" role="tab" id="tab-e" aria-controls="pe" aria-selected="false" tabindex="-1">Concept erasure</button>
+      </div>
+    </div>
+    <figure id="pd" role="tabpanel" aria-labelledby="tab-d">
+      <div class="dctl ui"><div class="seg" id="dmseg" role="group" aria-label="Base model"><button type="button" data-m="sd" aria-pressed="true">SD3.5-Medium</button><button type="button" data-m="flux" aria-pressed="false">FLUX.1-dev</button></div></div>
+      <div class="strip dstrip" id="dstrip" aria-label="Subjects"></div>
+      <figcaption class="ui" id="dcap"></figcaption>
+      <div class="kgrid ui" id="dgrid"></div>
+      <p class="note ui" id="dnote"></p>
+    </figure>
+    <figure id="ps" role="tabpanel" aria-labelledby="tab-s" hidden>
+      <figcaption class="ui">20 style LoRAs merged into FLUX.1-dev</figcaption>
+      <div class="kgrid ui" id="sgrid"></div>
+      <p class="note ui">Without rescaling, most outputs lose the target style. Both of our variants stay closer to the single LoRA.</p>
+    </figure>
+    <figure id="pe" role="tabpanel" aria-labelledby="tab-e" hidden>
+      <figcaption class="ui">Erasers for bird, cat and frog merged into SD v1.4</figcaption>
+      <div class="kgrid ui" id="egrid"></div>
+      <p class="note ui">SSR still draws the erased classes. Line search removes all three, and with 1/γ the frog is still visible. RegMean also keeps the erased classes, and Task Arithmetic damages the car.</p>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap" id="other">
+  <div class="shead">
+    <h2>Other Tasks</h2>
+    <p>Rescaling also improves RegMean and Mix-of-Show. With 30 subjects on SD3.5-Medium, 1/γ raises DINO from .553 to .600 for RegMean and from .566 to .606 for Mix-of-Show. For classifiers and language models it closes part of the gap to the individual adapters, though less than for image generation. The bars give the share of that gap each variant closes, in percent.</p>
+  </div>
+  <div class="key ui"><span><i style="background:var(--plum)"></i>SSR + 1/γ</span><span><i style="background:var(--slate);opacity:.55"></i>SSR + line search</span></div>
+  <div class="tasks ui" id="tasks"></div>
+</section>
+
+<section class="wrap" id="bib">
+  <div class="shead"><h2>BibTeX</h2></div>
+  <div class="bibbox">
+    <button class="copy ui" id="copybib" type="button">Copy</button>
+<pre id="bibtex">@misc{girrbach2026rescaling,
+  title         = {Rescaling OLS-Merged Adapters To Improve
+                   Personalized Image Generation},
+  author        = {Girrbach, Leander and Schweiger, Niklas and Akata, Zeynep},
+  year          = {2026},
+  eprint        = {2611.22969},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  url           = {https://arxiv.org/abs/2611.22969}
+}</pre>
+  </div>
+</section>
+
+<footer class="wrap ui"><span>Paper: <a href="https://arxiv.org/abs/2611.22969">arXiv 2611.22969</a></span><a href="#top">Back to top</a></footer>
+
+<script>
+(function () {
+  var D = window.PAGE_DATA, S = D.subjects;
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var SCR = {};
+  function nice(id) { return id.replace(/_/g, " ").replace(/(\D)(\d)$/, "$1 $2"); }
+  function f3(v) { return v.toFixed(3).replace(/^0/, ""); }
+  function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+
+  /* hero mosaic, sorted by gain on the shown image so the top rows show the effect at a glance */
+  var mosaic = document.getElementById("mosaic"), sw = document.getElementById("switch");
+  function gain(s) { return s.dino_ours[s.pick] - s.dino_ssr[s.pick]; }
+  var order = S.map(function (s, i) { return i; }).sort(function (a, b) { return gain(S[b]) - gain(S[a]); });
+  order.forEach(function (si, n) {
+    var s = S[si], t = el("button", "tile");
+    t.type = "button";
+    t.setAttribute("aria-label", nice(s.id) + ", show in the large image");
+    // one diagonal sweep: delay grows with row + column
+    var cols = 6, r = Math.floor(n / cols), c = n % cols;
+    t.style.setProperty("--d", reduce ? "0ms" : ((r + c) * 45) + "ms");
+    t.innerHTML = '<img class="a" alt="" src="static/gen/x/' + s.id + "/" + s.pick + '_ssr.webp">' +
+      '<img class="b" alt="" src="static/gen/x/' + s.id + "/" + s.pick + '_ours.webp">' +
+      '<img class="ref" alt="" loading="lazy" src="static/gen/ref/' + s.id + '.webp">' +
+      '<span class="nm">' + nice(s.id) + "</span>";
+    t.addEventListener("click", function () { heroShow(si); dgrid(si); });
+    mosaic.appendChild(t);
+  });
+  function heroShow(si) {
+    var s = S[si], nm = nice(s.id), base = "static/gen/hero/" + s.id + "_";
+    var pr = D.prompts[s.pick].replace("of {}", "of a {}").replace("{}", nm);
+    document.getElementById("hA").src = base + "ssr.webp"; document.getElementById("hA").alt = "Baseline SSR, 30 LoRAs merged: " + pr;
+    document.getElementById("hB").src = base + "ours.webp"; document.getElementById("hB").alt = "Ours, SSR rescaled by 1/γ, 30 LoRAs merged: " + pr;
+    var hp = document.getElementById("hP"); hp.src = "static/gen/ref/" + s.id + ".webp"; hp.alt = "Training photo of the " + nm;
+    document.getElementById("hcap").textContent = "“" + pr.charAt(0).toUpperCase() + pr.slice(1) + "” with 30 LoRAs merged. Inset: one of the training photos. Drag to compare.";
+    mosaic.querySelectorAll(".tile").forEach(function (b) { b.removeAttribute("aria-current"); });
+    mosaic.children[order.indexOf(si)].setAttribute("aria-current", "true");
+    touch(); glide(50, 400);
+  }
+  function setOn(on) {
+    mosaic.classList.toggle("on", on); sw.classList.toggle("on", on);
+    sw.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", String((b.dataset.on === "1") === on)); });
+  }
+  // the large comparison drives the grid: once more than half of it shows the rescaled image, the grid flips too
+  var hwipe = document.getElementById("hwipe"), hr = document.getElementById("hr"), anim = null, isOn = null;
+  function setHero(p) {
+    hwipe.style.setProperty("--x", p + "%"); hr.value = p;
+    var on = p < 50; if (on !== isOn) { isOn = on; setOn(on); }
+  }
+  function glide(to, ms) {
+    if (anim) cancelAnimationFrame(anim);
+    var from = +hr.value, t0 = null;
+    if (reduce || !ms) { setHero(to); return; }
+    function step(t) {
+      if (t0 === null) t0 = t;
+      var u = Math.min(1, (t - t0) / ms), e = u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      setHero(from + (to - from) * e);
+      anim = u < 1 ? requestAnimationFrame(step) : null;
+    }
+    anim = requestAnimationFrame(step);
+  }
+  var touched = false;
+  function touch() { touched = true; if (anim) { cancelAnimationFrame(anim); anim = null; } }
+  hr.addEventListener("input", function () { touch(); setHero(+hr.value); });
+  hr.addEventListener("pointerdown", touch);
+  sw.querySelectorAll("button").forEach(function (b) { b.addEventListener("click", function () {
+    touch(); glide(b.dataset.on === "1" ? 22 : 78, 500);
+  }); });
+  setHero(100);
+  if (reduce) setHero(38);
+  else window.addEventListener("load", function () { setTimeout(function () { if (!touched) glide(38, 1500); }, 700); });
+
+  /* Figure 2: steps advance with scrolling */
+  (function () {
+    var panels = [].slice.call(document.querySelectorAll("#how .scrolly")), cur = { a: 1, b: 1, c: 1 }, lock = 0, narrow = window.matchMedia("(max-width: 960px)");
+    function line(p) {
+      var vh = window.innerHeight;
+      if (!narrow.matches) return vh * 0.45;
+      var f = p.querySelector(".geo, .ich").getBoundingClientRect();
+      var fb = Math.min(Math.max(f.bottom, 0), vh * 0.6);
+      return fb + (vh - fb) * 0.35;
+    }
+    function update() {
+      if (lock) return;
+      panels.forEach(function (p) {
+        var k = p.dataset.p, y = line(p), s = 1;
+        p.querySelectorAll(".steps li").forEach(function (li, i) { if (li.getBoundingClientRect().top < y) s = i + 1; });
+        if (cur[k] !== s) { cur[k] = s; if (SCR[k]) SCR[k](s); }
+      });
+    }
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    panels.forEach(function (p) {
+      var k = p.dataset.p;
+      p.querySelectorAll(".step").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var s = +b.dataset.s, li = b.parentNode;
+          cur[k] = s; SCR[k](s);
+          var to = window.scrollY + li.getBoundingClientRect().top - line(p) + 8;
+          clearTimeout(lock); lock = setTimeout(function () { lock = 0; update(); }, reduce ? 50 : 900);
+          window.scrollTo({ top: to, behavior: reduce ? "auto" : "smooth" });
+        });
+      });
+    });
+    setTimeout(update, 0);
+  })();
+
+  /* style and erasure examples (paper Fig. 3 b, c) */
+  function ogrid(id, dir, items, refLab, refShort, singleLab, alt, path) {
+    var g = document.getElementById(id); g.innerHTML = "";
+    var meths = [["ref", refLab, refShort], ["ta", "Task Arithmetic", "TA"], ["regmean", "RegMean", "RM"], ["ssr", "SSR", "SSR"], ["ours", "SSR + 1/γ (ours)", "+ 1/γ"], ["ls", "SSR + line search (ours)", "+ LS"], ["single", singleLab, "Single (GT)"]];
+    function add(e, m) { if (m === "ref" || m === "single") e.classList.add("side"); g.appendChild(e); }
+    g.appendChild(el("div", "corner"));
+    meths.forEach(function (m) { add(el("div", "hd" + (m[0] === "ours" || m[0] === "ls" ? " ours" : ""), '<span class="lg">' + m[1] + '</span><span class="sm">' + m[2] + "</span>"), m[0]); });
+    items.forEach(function (c) {
+      g.appendChild(el("div", "lab", c[1]));
+      meths.forEach(function (m) {
+        if (m[0] === "single" && c[2]) { add(el("div", "none", c[2]), m[0]); return; }
+        var src = path ? path(c, m[0]) : "static/gen/" + dir + "/" + c[0] + "_" + m[0] + ".webp";
+        if (!src) { add(el("div", "none", "no image"), m[0]); return; }
+        var im = el("img"); im.loading = "lazy"; im.width = 128; im.height = 128;
+        im.src = src; im.alt = m[1] + ", " + alt(c); add(im, m[0]);
+      });
+    });
+    g.appendChild(el("p", "mkey", "TA: Task Arithmetic. RM: RegMean. + 1/γ: SSR rescaled by 1/γ. + LS: SSR rescaled with a line search. Both are ours. Single (GT): the single LoRA on its own, as ground truth."));
+  }
+  ogrid("sgrid", "style", [["kuniyoshi", "Kuniyoshi, fruit bowl"], ["beardsley", "Beardsley, city street"], ["escher", "Escher, fruit bowl"], ["dore", "Doré, lighthouse"]],
+    "Style training image", "Style", "Single LoRA (ground truth)", function (c) { return "style of " + c[1]; });
+  ogrid("egrid", "erase", [["bird", "Erase bird"], ["cat", "Erase cat"], ["frog", "Erase frog"], ["automobile", "Keep car", "no eraser for this class"]],
+    "SD v1.4, no eraser", "SD v1.4", "Single LoRA (ground truth)", function (c) { return c[1].toLowerCase(); });
+  // subjects from the paper's Figure 3 have every method at four K on SD3.5; everything else has K = 30 only
+  var DFULL = { monster_toy: 3, rc_car: 6 }, dstrip = document.getElementById("dstrip"), dsi = -1, DM = "sd";
+  var DNOTE_FULL = "As more LoRAs are merged, Task Arithmetic drifts away from the subject, and SSR and RegMean turn it into a different toy. Both of our variants stay close to the single LoRA up to <i>K</i> = 30.";
+  var DNOTE_SD = "Rescaling helps most where SSR loses the subject, and for a few subjects it is slightly worse, such as the vase.";
+  var DNOTE_FLUX = "Rescaling helps most where SSR loses the subject, and for a few subjects it is slightly worse, such as the second cat.";
+  // prompt where rescaling helps most on this model (SD3.5 uses the precomputed pick)
+  function bestP(s) {
+    if (DM === "sd") return s.pick;
+    var d = s.flux.dino_ours.map(function (v, k) { return v - s.flux.dino_ssr[k]; });
+    return d.indexOf(Math.max.apply(null, d));
+  }
+  function dgrid(si, force) {
+    if (si === dsi && !force) return; dsi = si;
+    var s = S[si], sid = s.id, full = DM === "sd" && sid in DFULL, p = full ? DFULL[sid] : bestP(s);
+    var nm = nice(sid), pr = D.prompts[p].replace("of {}", "of a {}").replace("{}", nm), mm = DM === "flux" ? s.flux : s;
+    var model = DM === "flux" ? "FLUX.1-dev" : "SD3.5-Medium", dir = DM === "flux" ? "xf" : "x";
+    document.getElementById("dcap").innerHTML = "“" + pr.charAt(0).toUpperCase() + pr.slice(1) + "”, " + (full ? "<i>K</i> LoRAs" : "30 LoRAs") + " merged into " + model +
+      ". DINO over all 8 images: SSR " + f3(mm.mean_ssr) + ", SSR + 1/γ " + f3(mm.mean_ours) + ".";
+    var rows = full ? [9, 15, 20, 30] : [30];
+    ogrid("dgrid", "subj", rows.map(function (K) { return [sid + "_K" + K, "<i>K</i> = " + K]; }),
+      "Training photo", "Photo", "Single LoRA (ground truth)", function (c) { return nm + ", " + c[1].replace(/<\/?i>/g, ""); },
+      function (c, m) {
+        if (m === "ref") return "static/gen/ref/" + sid + ".webp";
+        if (full) return m === "single" ? "static/gen/subj/" + sid + "_single.webp" : "static/gen/subj/" + c[0] + "_" + m + ".webp";
+        return "static/gen/" + dir + "/" + sid + "/" + p + "_" + m + ".webp";
+      });
+    document.getElementById("dnote").innerHTML = full ? DNOTE_FULL : DM === "flux" ? DNOTE_FLUX : DNOTE_SD;
+    dstrip.querySelectorAll("button").forEach(function (b, j) { b.setAttribute("aria-current", String(j === si)); });
+    var btn = dstrip.children[si];
+    if (btn) dstrip.scrollTo({ left: btn.offsetLeft - dstrip.offsetLeft - dstrip.clientWidth / 2 + 29, behavior: reduce ? "auto" : "smooth" });
+  }
+  document.querySelectorAll("#dmseg button").forEach(function (b) { b.addEventListener("click", function () {
+    DM = b.dataset.m;
+    document.querySelectorAll("#dmseg button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+    dgrid(dsi, true); }); });
+  S.forEach(function (s, i) {
+    var b = el("button"); b.type = "button"; b.title = nice(s.id); b.setAttribute("aria-label", nice(s.id));
+    b.innerHTML = '<img alt="" loading="lazy" src="static/gen/ref/' + s.id + '.webp">';
+    b.addEventListener("click", function () { dgrid(i); });
+    dstrip.appendChild(b);
+  });
+  dgrid(S.findIndex(function (s) { return s.id === "monster_toy"; }));
+  (function () {
+    var ot = ["tab-d", "tab-s", "tab-e"].map(function (x) { return document.getElementById(x); }), pn = ["pd", "ps", "pe"].map(function (x) { return document.getElementById(x); });
+    function show(n, focus) {
+      ot.forEach(function (t, i) { t.setAttribute("aria-selected", String(i === n)); t.tabIndex = i === n ? 0 : -1; pn[i].hidden = i !== n; });
+      if (focus) ot[n].focus();
+    }
+    ot.forEach(function (t, i) {
+      t.addEventListener("click", function () { show(i); });
+      t.addEventListener("keydown", function (e) { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show((i + (e.key === "ArrowRight" ? 1 : 2)) % 3, true); } });
+    });
+  })();
+
+
+  /* results chart + table. values: [D9,C9,D15,C15,D20,C20,D30,C30], FLUX then SD3.5-M */
+  var GROUPS = [
+    ["Weight-based", [
+      ["Task Arithmetic", [.547,.715,.493,.723,.458,.675,.468,.698], [.568,.747,.522,.724,.515,.727,.502,.720]],
+      ["TIES",            [.566,.745,.484,.720,.451,.679,.467,.711], [.572,.749,.523,.730,.517,.727,.494,.713]],
+      ["DARE",            [.544,.714,.493,.724,.457,.675,.467,.698], [.572,.747,.522,.722,.515,.726,.502,.720]],
+      ["RobustMerge",     [.523,.743,.501,.732,.495,.734,.489,.732], [.506,.729,.486,.722,.485,.720,.472,.717]],
+      ["KnOTS",           [.579,.760,.510,.737,.504,.731,.487,.725], [.541,.740,.523,.733,.506,.730,.500,.728]],
+      ["Core Space",      [.603,.757,.516,.732,.505,.725,.492,.703], [.599,.759,.551,.740,.542,.739,.529,.740]],
+      ["Iso-C",           [.592,.759,.536,.732,.511,.721,.502,.705], [.598,.764,.559,.752,.549,.746,.533,.737]]
+    ]],
+    ["Activation-based", [
+      ["RegMean",         [.693,.821,.681,.812,.663,.806,.636,.796], [.621,.779,.587,.764,.571,.758,.554,.751]],
+      ["Mix-of-Show",     [.684,.817,.657,.799,.645,.797,.621,.789], [.629,.782,.595,.767,.584,.763,.566,.755]],
+      ["SSR",             [.649,.798,.628,.792,.619,.791,.607,.788], [.589,.768,.574,.759,.571,.760,.569,.757]],
+      ["SSR + 1/γ (ours)",         [.697,.821,.691,.820,.673,.816,.674,.815], [.646,.788,.640,.781,.632,.778,.626,.774], "ours"],
+      ["SSR + line search (ours)", [.711,.828,.681,.819,.657,.808,.687,.819], [.668,.789,.649,.783,.640,.780,.635,.773], "ours"]
+    ]],
+    ["Merge-aware, needs joint optimisation", [
+      ["IterIS",          [.704,.824,.695,.821,.683,.816,.661,.804], [.641,.786,.619,.775,.608,.773,.593,.767]]
+    ]]
+  ];
+  var UB = [[.723,.833],[.671,.804]], KV = [9, 15, 20, 30];
+  var NS = "http://www.w3.org/2000/svg";
+  function sv(tag, a, txt) { var e = document.createElementNS(NS, tag); for (var k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; return e; }
+  var ROWSALL = []; GROUPS.forEach(function (g) { g[1].forEach(function (r) { ROWSALL.push(r); }); });
+  function drawChart(MODEL) {
+    var svg = document.getElementById("chart" + MODEL); svg.innerHTML = "";
+    var L = 36, R = 250, T = 8, B = 222, lo = .44, hi = .74;
+    var x = function (j) { return L + j * (R - L) / 3; }, y = function (v) { return B - (v - lo) / (hi - lo) * (B - T); };
+    for (var g = .45; g <= .7501; g += .05) {
+      svg.appendChild(sv("line", { x1: L, x2: R, y1: y(g), y2: y(g), stroke: "var(--rule)", "stroke-width": 1 }));
+      svg.appendChild(sv("text", { x: L - 8, y: y(g) + 4, "text-anchor": "end" }, f3(g)));
+    }
+    svg.insertBefore(sv("rect", { x: x(3) - 16, y: T, width: 32, height: B - T, rx: 3, fill: "var(--plum)", "fill-opacity": .09 }), svg.firstChild);
+    KV.forEach(function (k, j) { svg.appendChild(sv("text", { x: x(j), y: B + 20, "text-anchor": "middle", class: k === 30 ? "kon" : "" }, "K = " + k)); });
+    var ub = UB[MODEL][0];
+    svg.appendChild(sv("line", { x1: L, x2: R, y1: y(ub), y2: y(ub), stroke: "var(--ink-3)", "stroke-width": 1.2, "stroke-dasharray": "4 3" }));
+    var labels = [{ v: ub, t: "Individual LoRAs", c: "" }];
+    var named = { "RegMean": 1, "SSR": 1, "Task Arithmetic": 1 };
+    // draw background lines first, highlighted ones on top
+    var sorted = ROWSALL.slice().sort(function (a, b) { return (a[3] ? 2 : named[a[0]] ? 1 : 0) - (b[3] ? 2 : named[b[0]] ? 1 : 0); });
+    sorted.forEach(function (r) {
+      var ours = r[3] === "ours", vals = KV.map(function (_, j) { return r[MODEL + 1][2 * j]; });
+      var d = vals.map(function (v, j) { return (j ? "L" : "M") + x(j).toFixed(1) + " " + y(v).toFixed(1); }).join(" ");
+      var p = sv("path", { d: d, fill: "none", "stroke-linejoin": "round",
+        stroke: ours ? "var(--plum)" : (named[r[0]] ? "var(--slate)" : "var(--rule)"),
+        "stroke-width": ours ? 2.6 : (named[r[0]] ? 1.6 : 1.2), "stroke-dasharray": /line search/.test(r[0]) ? "5 3" : "none" });
+      p.appendChild(sv("title", {}, r[0]));
+      svg.appendChild(p);
+      if (ours) vals.forEach(function (v, j) { svg.appendChild(sv("circle", { cx: x(j), cy: y(v), r: 2.8, fill: "var(--plum)" })); });
+      if (ours || named[r[0]]) labels.push({ v: vals[3], t: r[0].replace(" (ours)", ""), c: ours ? "ours" : "" });
+    });
+    labels.sort(function (a, b) { return b.v - a.v; });
+    var lastY = -1e9;
+    labels.forEach(function (lb) {
+      var yy = Math.max(y(lb.v) + 4, lastY + 14); lastY = yy;
+      svg.appendChild(sv("text", { x: R + 8, y: yy, class: "lbl " + lb.c }, lb.t));
+    });
+  }
+  drawChart(1); drawChart(0);
+  (function () {
+    function k30(m) { var ssr = ROWSALL.filter(function (r) { return r[0] === "SSR"; })[0][m + 1][6], o = ROWSALL.filter(function (r) { return r[3] === "ours"; }).map(function (r) { return f3(r[m + 1][6]); }); return [f3(ssr), o[0], o[1]]; }
+    var s = k30(1), f = k30(0);
+    document.getElementById("chartnote").textContent = "Light lines are the other baselines, and the dashed line is each LoRA used on its own. At K = 30, rescaling lifts SSR from " +
+      s[0] + " to " + s[1] + " with 1/γ and " + s[2] + " with line search on SD3.5-Medium, and from " + f[0] + " to " + f[1] + " and " + f[2] + " on FLUX.1-dev.";
+  })();
+  (function table() {
+    var h = '<thead><tr><th rowspan="2">Method</th><th colspan="8" style="text-align:center">FLUX.1-dev</th><th colspan="8" style="text-align:center">SD3.5-Medium</th></tr><tr>';
+    for (var m = 0; m < 2; m++) KV.forEach(function (k) { h += "<th>DINO K" + k + "</th><th>CLIP-I K" + k + "</th>"; });
+    h += "</tr></thead><tbody>";
+    GROUPS.forEach(function (g) {
+      h += '<tr class="grp"><td colspan="17">' + g[0] + "</td></tr>";
+      g[1].forEach(function (r) { h += '<tr class="' + (r[3] || "") + '"><td>' + r[0] + "</td>" + r[1].concat(r[2]).map(function (v) { return "<td>" + f3(v) + "</td>"; }).join("") + "</tr>"; });
+    });
+    h += '<tr class="grp"><td>Individual LoRAs</td>' + [0, 1].map(function (m) { return KV.map(function () { return "<td>" + f3(UB[m][0]) + "</td><td>" + f3(UB[m][1]) + "</td>"; }).join(""); }).join("") + "</tr>";
+    document.getElementById("tbl").innerHTML = h + "</tbody>";
+  })();
+
+  /* heatmap: the 10 subjects of the paper's teaser (Fig. 1) */
+  var heat = document.getElementById("heat"), HM = "ssr_gamma", N = 10, C = 24, L = 28;
+  var HI = ["rc_car", "monster_toy", "red_cartoon", "dog", "cat", "bear_plushie", "pink_sunglasses", "teapot", "backpack", "can"]
+    .map(function (id) { return S.findIndex(function (s) { return s.id === id; }); });
+  // matplotlib "Blues", as in the paper's heatmaps
+  var BLUES = [[247,251,255],[222,235,247],[198,219,239],[158,202,225],[107,174,214],[66,146,198],[33,113,181],[8,81,156],[8,48,107]];
+  function color(v) {
+    var t = Math.sqrt(Math.max(0, Math.min(1, v))) * (BLUES.length - 1), i = Math.min(BLUES.length - 2, Math.floor(t)), f = t - i;
+    return "rgb(" + BLUES[i].map(function (x, j) { return Math.round(x + (BLUES[i + 1][j] - x) * f); }).join(",") + ")";
+  }
+  // training photos as row and column labels
+  var thumbs = [];
+  HI.forEach(function (si, j) {
+    var src = "static/gen/ref/" + S[si].id + ".webp";
+    var tc = sv("image", { href: src, x: L + j * C + 1, y: 0, width: C - 2, height: C - 2, preserveAspectRatio: "xMidYMid slice" });
+    var tr = sv("image", { href: src, x: 0, y: L + j * C + 1, width: C - 2, height: C - 2, preserveAspectRatio: "xMidYMid slice" });
+    tc.classList.add("hthumb"); tr.classList.add("hthumb"); tc.dataset.c = j; tr.dataset.r = j;
+    heat.appendChild(tc); heat.appendChild(tr); thumbs.push(tc, tr);
+  });
+  var cells = [];
+  for (var i = 0; i < N; i++) for (var k = 0; k < N; k++) {
+    var rc = sv("rect", { x: L + k * C, y: L + i * C, width: C - 1, height: C - 1, rx: 1.5 });
+    rc.dataset.i = i; rc.dataset.k = k; cells.push(rc); heat.appendChild(rc);
+  }
+  var hl = sv("rect", { fill: "none", stroke: "var(--ink)", "stroke-width": 2, width: C + 1, height: C + 1, rx: 2.5, visibility: "hidden", "pointer-events": "none" });
+  heat.appendChild(hl);
+  function E(m, i, k) { return D.energy[m][HI[i]][HI[k]]; }
+  function drawHeat() {
+    var dg = 0, off = 0;
+    cells.forEach(function (r) { r.setAttribute("fill", color(E(HM, +r.dataset.i, +r.dataset.k))); });
+    document.getElementById("hgrad").style.background = "linear-gradient(to right," + [0, .125, .25, .375, .5, .625, .75, .875, 1].map(function (u) { return color(u * u) + " " + u * 100 + "%"; }).join(",") + ")";
+    for (var i = 0; i < N; i++) for (var k = 0; k < N; k++) { if (i === k) dg += E(HM, i, k); else off += E(HM, i, k); }
+    document.getElementById("hstats").innerHTML = "<dt>Own LoRA, diagonal mean</dt><dd>" + (dg / N).toFixed(2) + "</dd><dt>Other LoRAs, off-diagonal mean</dt><dd>" + (off / (N * N - N)).toFixed(2) + "</dd>";
+    document.querySelectorAll("#hseg button").forEach(function (bt) { bt.setAttribute("aria-pressed", String(bt.dataset.h === HM)); });
+    if (lastCell) readCell(lastCell);
+  }
+  var lastCell = null;
+  function readCell(t) {
+    lastCell = t;
+    var i = +t.dataset.i, k = +t.dataset.k, v = E(HM, i, k);
+    hl.setAttribute("x", L + k * C - 1); hl.setAttribute("y", L + i * C - 1); hl.setAttribute("visibility", "visible");
+    thumbs.forEach(function (th) { th.classList.toggle("on", th.dataset.c == k || th.dataset.r == i); });
+    linkRow(i);
+    document.getElementById("hread").innerHTML = (i === k ? "Own LoRA: " : "Interference: ") + "the <b>" + nice(S[HI[k]].id) + "</b> LoRA on prompts for the <b>" + nice(S[HI[i]].id) + "</b> acts at " + v.toFixed(2) + " of its solo strength.";
+  }
+  // the row of the selected cell: what that subject's prompt produces under SSR and rescaled SSR
+  var linked = -1, linkedHM = null;
+  function linkRow(i) {
+    if (i === linked && HM === linkedHM) return; linked = i; linkedHM = HM;
+    var s = S[HI[i]], p = s.pick, nm = nice(s.id);
+    function fig(cls, src, alt, cap) { return '<figure class="' + cls + '"><img src="' + src + '" alt="' + alt + '"><figcaption>' + cap + "</figcaption></figure>"; }
+    document.getElementById("hlink").innerHTML =
+      fig("", "static/gen/ref/" + s.id + ".webp", "Training photo of the " + nm, "Training photo, <b>" + nm + "</b>") +
+      fig(HM === "ssr" ? "cur" : "", "static/gen/x/" + s.id + "/" + p + "_ssr.webp", "SSR generation of the " + nm,
+          "SSR, own LoRA at " + E("ssr", i, i).toFixed(2) + "<br>DINO " + f3(s.dino_ssr[p])) +
+      fig(HM === "ssr_gamma" ? "cur" : "", "static/gen/x/" + s.id + "/" + p + "_ours.webp", "Our generation (SSR + 1/γ) of the " + nm,
+          "Ours, own LoRA at " + E("ssr_gamma", i, i).toFixed(2) + "<br>DINO " + f3(s.dino_ours[p])) +
+      (HM === "ta" ? fig("cur", "static/gen/x/" + s.id + "/" + p + "_ta.webp", "Task Arithmetic generation of the " + nm,
+          "Task Arithmetic, own LoRA at " + E("ta", i, i).toFixed(2)) : "");
+  }
+  function onCell(e) { var t = e.target; if (t.dataset && t.dataset.i != null) readCell(t); }
+  heat.addEventListener("pointermove", onCell); heat.addEventListener("click", onCell);
+  document.querySelectorAll("#hseg button").forEach(function (b) { b.addEventListener("click", function () { HM = b.dataset.h; drawHeat(); }); });
+  drawHeat();
+  readCell(cells[1 * (N + 1)]);
+  document.getElementById("hread").textContent = "Hover or tap a cell to see that row's subject below.";
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawHeat);
+
+  /* other tasks: % of the gap closed, [label, 1/γ, line search] */
+  var TASKS = [
+    ["CLIP ViT-B/32", [["K = 8", 29, 30], ["K = 14", 30, 31], ["K = 20", 25, 27]]],
+    ["CLIP ViT-L/14", [["K = 8", 57, 56], ["K = 14", 31, 46], ["K = 20", 35, 42]]],
+    ["Llama-3.1-8B",  [["NLI, K = 6", 10, 11], ["Gen., K = 3", 46, 16], ["All, K = 9", 30, 25]]],
+    ["Flan-T5-L, LoRAHub", [["K = 10", 30, 25], ["K = 20", 50, 50]]]
+  ];
+  var tasks = document.getElementById("tasks");
+  TASKS.forEach(function (t) {
+    var d = el("div", "task"); d.appendChild(el("h3", null, t[0]));
+    var bars = el("div", "bars"), xs = el("div", "bars-x");
+    bars.innerHTML = '<i class="gl" style="bottom:100%"><b>100</b></i><i class="gl" style="bottom:50%"><b>50</b></i><i class="gl" style="bottom:0;border:0"><b>0</b></i>';
+    t[1].forEach(function (g) {
+      var gg = el("div", "g");
+      gg.innerHTML = '<div class="v a" style="height:' + g[1] + '%"><span>' + g[1] + '</span></div><div class="v b" style="height:' + g[2] + '%"><span>' + g[2] + "</span></div>";
+      gg.setAttribute("role", "img");
+      gg.setAttribute("aria-label", g[0] + ": " + g[1] + "% with 1/γ, " + g[2] + "% with line search");
+      bars.appendChild(gg); xs.appendChild(el("span", null, g[0]));
+    });
+    d.appendChild(bars); d.appendChild(xs); tasks.appendChild(d);
+  });
+
+  /* the merge: Fig. 2a, drawn in the paper's style */
+  (function () {
+    var svg = document.getElementById("arch"), NS = "http://www.w3.org/2000/svg";
+    function mk(n, a, p) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; }
+    function rich(t, parts) { t.textContent = ""; parts.forEach(function (q) { if (typeof q === "string") { t.appendChild(document.createTextNode(q)); return; }
+      var s = mk("tspan", q[2] || {}, t); if (q[1] === "sub") { s.setAttribute("baseline-shift", "sub"); s.setAttribute("font-size", "72%"); } if (q[1] === "sup") { s.setAttribute("baseline-shift", "super"); s.setAttribute("font-size", "72%"); } s.textContent = q[0]; }); return t; }
+    var C = [70, 190, 310, 430], IDX = ["1", "2", "3", "K"];
+    var yA0 = 112, yA1 = 172, yB0 = 286, yB1 = 346, O = 356, FULL = 74, G = 0.45;
+    function nar(x) { return 112 + (x - 10) * 266 / 480; }            // wide edge -> narrow edge of the big funnels
+    function poly(e, wt, wb, y0, y1) { e.setAttribute("points", wt[0] + "," + y0 + " " + wt[1] + "," + y0 + " " + wb[1] + "," + y1 + " " + wb[0] + "," + y1); }
+    function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+    var tc = function (i) { return "var(--t" + (i + 1) + ")"; };
+    var chipf = function (i) { return "color-mix(in srgb, var(--t" + (i + 1) + ") 30%, var(--paper))"; };
+    // task inputs: tinted chips with three data points, as in the paper
+    C.forEach(function (c, i) {
+      mk("text", { x: c, y: 30, "text-anchor": "middle", "class": "f-txt" }).textContent = "task " + IDX[i];
+      mk("rect", { x: c - 41, y: 40, width: 82, height: 42, rx: 5, style: "fill:" + chipf(i) });
+      [[-20, 5], [0, -8], [20, 6]].forEach(function (d) { mk("circle", { cx: c + d[0], cy: 61 + d[1] + 2, r: 6.5, "class": "f-pt", style: "fill:" + tc(i) }); });
+    });
+    mk("text", { x: 370, y: 66, "text-anchor": "middle", "class": "f-txt" }).textContent = "⋯";
+    // separate adapters: one small A_k / B_k funnel each; they slide into slices of the shared funnels
+    var T = C.map(function (c, i) {
+      var neck = mk("line", { x1: c, x2: c, y1: yA1, y2: yB0, "class": "f-neck", "data-a": "1" });
+      var a = mk("polygon", { "class": "f-proj" }), b = mk("polygon", { "class": "f-proj" });
+      var la = rich(mk("text", { x: c, y: 148, "text-anchor": "middle", "class": "f-math", "data-a": "1" }), ["A", [IDX[i], "sub"]]);
+      var lb = rich(mk("text", { x: c, y: 322, "text-anchor": "middle", "class": "f-math", "data-a": "1" }), ["B", [IDX[i], "sub"]]);
+      return { c: c, a: a, b: b,
+        sep: { t: [c - 34, c + 34], n: [c - 12, c + 12] },
+        mer: { t: [10 + 120 * i, 130 + 120 * i], n: [nar(10 + 120 * i), nar(130 + 120 * i)] } };
+    });
+    // shared funnels and router (fade in once merged)
+    var gm = mk("g", { "data-a": "23" });
+    mk("polygon", { points: "10," + yA0 + " 490," + yA0 + " 378," + yA1 + " 112," + yA1, "class": "f-proj" }, gm);
+    rich(mk("text", { x: 250, y: 148, "text-anchor": "middle", "class": "f-math" }, gm), ["A", ["1", "sub"], "  A", ["2", "sub"], "  ⋯  A", ["K", "sub"], "   →   A", ["comb", "sub"]]);
+    mk("polygon", { points: "112," + yB0 + " 378," + yB0 + " 490," + yB1 + " 10," + yB1, "class": "f-proj" }, gm);
+    rich(mk("text", { x: 250, y: 322, "text-anchor": "middle", "class": "f-math" }, gm), ["B", ["comb", "sub"], "   →   B", ["1", "sub"], "  B", ["2", "sub"], "  ⋯  B", ["K", "sub"]]);
+    mk("rect", { x: 104, y: 192, width: 292, height: 76, rx: 9, "class": "f-rbox" }, gm);
+    mk("text", { x: 250, y: 222, "text-anchor": "middle", "class": "f-txt f-big" }, gm).textContent = "OLS router";
+    rich(mk("text", { x: 250, y: 252, "text-anchor": "middle", "class": "f-math" }, gm), ["R", ["⋆", "", { "font-style": "normal", "baseline-shift": "5", "font-size": "110%" }], "\u00a0=\u00a0", ["arg\u00a0min", "", { "font-style": "normal", dx: "3" }], ["R", "sub"], "\u2009", ["‖", "", { "font-style": "normal" }], "Ŷ − Y", ["‖", "", { "font-style": "normal" }], ["2", "sup", { "font-style": "normal" }]]);
+    var ga = mk("g", { "data-a": "3" });
+    mk("line", { x1: 396, x2: 418, y1: 230, y2: 230, "class": "f-knobline" }, ga);
+    mk("circle", { cx: 446, cy: 230, r: 28, "class": "f-knob" }, ga);
+    mk("text", { x: 446, y: 238, "text-anchor": "middle", "class": "f-knobt" }, ga).textContent = "×α";
+    // outputs: thin blue = alpha 1 (shrunk), thick navy = full strength
+    function arrow(cls, w, head, r) { var g = mk("g", {}); return { g: g, w: w, h: head, r: r,
+      l: mk("line", { "class": cls, "stroke-width": w }, g), p: mk("path", { "class": cls + "f" }, g), d: mk("circle", { r: r, "class": cls + "d" }, g) }; }
+    function setArrow(A, x, len, op) {
+      var tip = O + FULL * len; A.l.setAttribute("x1", x); A.l.setAttribute("x2", x); A.l.setAttribute("y1", O); A.l.setAttribute("y2", tip - A.h + 1);
+      A.p.setAttribute("d", "M" + (x - A.h * .55) + " " + (tip - A.h) + "L" + (x + A.h * .55) + " " + (tip - A.h) + "L" + x + " " + tip + "Z");
+      A.d.setAttribute("cx", x); A.d.setAttribute("cy", tip + A.r + 4); A.g.style.opacity = op; }
+    T.forEach(function (t) { t.blue = arrow("f-ols", 3.2, 10, 8.5); t.navy = arrow("f-scl", 3.2, 10, 8.5);
+      t.tick = mk("line", { x1: t.c - 16, x2: t.c + 16, y1: O + FULL * G, y2: O + FULL * G, "class": "f-ols f-tick" }); });
+    mk("text", { x: 370, y: 440, "text-anchor": "middle", "class": "f-txt" }).textContent = "⋯";
+    var leg = mk("text", { x: 250, y: 486, "text-anchor": "middle", "class": "f-txt f-big" });
+
+    // each value moves inside its own time window, so the merge happens first and the length change after it
+    var K = ["m", "nl", "no", "bo", "tk"], st = { m: 0, nl: 1, no: 1, bo: 0, tk: 0 }, step = 1, raf = null;
+    var TGT = { 1: { m: 0, nl: 1, no: 1, bo: 0, tk: 0 }, 2: { m: 1, nl: G, no: 0, bo: 1, tk: 0 }, 3: { m: 1, nl: 1, no: 1, bo: 0, tk: 1 } };
+    var WIN = { 1: { m: [0, 1], nl: [0, 1], no: [0, .6], bo: [0, .6], tk: [0, .4] },
+                2: { m: [0, .55], nl: [.45, 1], no: [.45, 1], bo: [.45, 1], tk: [0, .3] },
+                3: { m: [0, 1], nl: [.25, 1], no: [0, .35], bo: [0, .35], tk: [.6, 1] } };
+    function draw() {
+      T.forEach(function (t) {
+        poly(t.a, mix(t.sep.t, t.mer.t, st.m), mix(t.sep.n, t.mer.n, st.m), yA0, yA1);
+        poly(t.b, mix(t.sep.n, t.mer.n, st.m), mix(t.sep.t, t.mer.t, st.m), yB0, yB1);
+        setArrow(t.blue, t.c, st.nl, st.bo);
+        setArrow(t.navy, t.c, st.nl, st.no);
+        t.tick.style.opacity = st.tk;
+      });
+    }
+    function ease(x) { return x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+    function tween(to, win, ms) {
+      cancelAnimationFrame(raf);
+      var fr = {}; K.forEach(function (k) { fr[k] = st[k]; });
+      if (reduce || !ms) { K.forEach(function (k) { st[k] = to[k]; }); draw(); return; }
+      var t0 = null;
+      function f(t) { if (t0 === null) t0 = t; var x = Math.min(1, (t - t0) / ms);
+        K.forEach(function (k) { var w = win[k], y = Math.max(0, Math.min(1, (x - w[0]) / (w[1] - w[0]))); st[k] = fr[k] + (to[k] - fr[k]) * ease(y); });
+        draw(); if (x < 1) raf = requestAnimationFrame(f); }
+      raf = requestAnimationFrame(f);
+    }
+    var LEG = {
+      1: [["each LoRA on its own: full strength", "", { "class": "f-scl-t" }]],
+      2: [["α = 1: shrunk by γ", "", { "class": "f-ols-t" }]],
+      3: [["×α: average length restored;  ", "", { "class": "f-scl-t" }], ["dashed: α = 1", "", { "class": "f-ols-t" }]]
+    };
+    var CAP = {
+      1: "Each LoRA has its own down-projection A and up-projection B. Used alone, its output has full length.",
+      2: "SSR stacks the projections and fits one router between them by least squares. Every output comes out shorter, by the factor γ.",
+      3: "Multiplying the router by α = 1/γ restores the average output length. Interference grows by the same factor. The dashed marks show the length before rescaling."
+    };
+    function go(s, quiet) {
+      step = s;
+      document.querySelectorAll("#asteps .step").forEach(function (b) { b.setAttribute("aria-pressed", String(+b.dataset.s === s)); });
+      svg.querySelectorAll("[data-a]").forEach(function (e) { e.style.opacity = e.getAttribute("data-a").indexOf(String(s)) >= 0 ? 1 : 0; });
+      rich(leg, LEG[s]);
+      document.getElementById("acap").textContent = CAP[s];
+      tween(TGT[s], WIN[s], quiet ? 0 : 1500);
+    }
+    SCR.a = go;
+    draw(); go(1, true);
+  })();
+
+  /* how rescaling works: geometry of Fig. 2b */
+  (function () {
+    var svg = document.getElementById("geo"), $ = function (id) { return document.getElementById(id); };
+    var B = [56, 362], L = 230, ang = 58 * Math.PI / 180;
+    var dv = [Math.cos(ang), -Math.sin(ang)], nv = [Math.sin(ang), Math.cos(ang)];
+    function P(a, b) { return [B[0] + L * (a * dv[0] + b * nv[0]), B[1] + L * (a * dv[1] + b * nv[1])]; }
+    function line(id, p, q) { var e = $(id); e.setAttribute("x1", p[0]); e.setAttribute("y1", p[1]); e.setAttribute("x2", q[0]); e.setAttribute("y2", q[1]); }
+    function at(id, p, dx, dy) { var e = $(id); e.setAttribute("x", p[0] + (dx || 0)); e.setAttribute("y", p[1] + (dy || 0)); }
+    function lerp(p, q, t) { return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; }
+    var VIS = { 1: ["y", "blob"], 2: ["y", "blob", "h", "dec"], 3: ["y", "blob", "h", "dec", "circ"], 4: ["y", "blob", "h", "dec", "circ", "a"] };
+    var groups = { y: ["g-y", "t-y"], blob: ["g-blob"], h: ["g-h"], dec: ["g-gy", "g-u", "g-right", "t-gy", "t-u"], circ: ["g-circ"], a: ["g-a", "g-ua"] };
+    Object.keys(groups).forEach(function (g) { groups[g].forEach(function (id) { $(id).setAttribute("data-v", g); }); });
+    var gam = $("gam"), step = 1, sh = 0, gr = 0, raf = null;   // sh: shrink progress 0..1, gr: rescale progress 0..1
+    function G() { return 0.95 - 0.45 * gam.value / 100; }  // overlap 0..100 -> gamma .95 .. .50
+    var Y = P(1, 0); line("g-y", B, Y); at("t-y", Y, -24, -4);
+    $("g-base").setAttribute("cx", B[0]); $("g-base").setAttribute("cy", B[1]); at("t-base", B, -22, 22);
+    var bl = $("g-blob"); bl.setAttribute("transform", "translate(" + Y[0] + " " + Y[1] + ") rotate(" + (90 - 58) + ")");
+    $("g-circ").setAttribute("d", "M" + B + " A" + L / 2 + " " + L / 2 + " 0 0 0 " + Y);
+    function draw() {
+      var g = G(), u = Math.sqrt(g * (1 - g)), H = lerp(Y, P(g, u), sh), gY = P(g, 0);
+      line("g-h", B, H); at("t-h", H, 10, 18);
+      line("g-gy", B, gY); line("g-u", gY, H); at("t-gy", lerp(B, gY, .55), -30, 0); at("t-u", lerp(gY, H, .5), 4, -8);
+      var r = 11, a1 = [gY[0] - dv[0] * r, gY[1] - dv[1] * r], a2 = [a1[0] + nv[0] * r, a1[1] + nv[1] * r], a3 = [gY[0] + nv[0] * r, gY[1] + nv[1] * r];
+      $("g-right").setAttribute("d", "M" + a1 + "L" + a2 + "L" + a3);
+      var A = lerp(H, P(1, u / g), gr); line("g-a", B, A); line("g-ua", Y, A); at("t-a", A, 8, 20); at("t-ua", lerp(Y, A, .5), -6, -12);
+      var lh = step >= 2 ? Math.max(0, (sh - .75) / .25) : 0, la = step >= 4 ? Math.max(0, (gr - .75) / .25) : 0;
+      $("t-h").style.opacity = lh; $("t-a").style.opacity = la; $("t-ua").style.opacity = la;
+      $("gread").textContent = "γ = " + g.toFixed(2) + ", e = " + (g * (1 - g)).toFixed(2) + (step === 4 ? ", α = " + (1 / g).toFixed(2) : "");
+    }
+    function tween(key, to, ms, done) {
+      var from = key === "sh" ? sh : gr;
+      function set(v) { if (key === "sh") sh = v; else gr = v; draw(); }
+      if (from === to || reduce) { set(to); if (done) done(); return; }
+      var t0 = null;
+      function f(t) { if (t0 === null) t0 = t; var x = Math.min(1, (t - t0) / ms), e = x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+        set(from + (to - from) * e); if (x < 1) raf = requestAnimationFrame(f); else if (done) done(); }
+      raf = requestAnimationFrame(f);
+    }
+    function go(s) {
+      step = s;
+      document.querySelectorAll("#steps .step").forEach(function (b) { b.setAttribute("aria-pressed", String(+b.dataset.s === s)); });
+      var vis = VIS[s];
+      svg.querySelectorAll("[data-v]").forEach(function (e) { e.style.opacity = vis.indexOf(e.getAttribute("data-v")) >= 0 ? 1 : 0; });
+      var ctl = document.querySelector(".geoctl"), live = s >= 3; ctl.setAttribute("aria-disabled", String(!live)); gam.disabled = !live;
+      var tsh = s >= 2 ? 1 : 0, tgr = s >= 4 ? 1 : 0;
+      cancelAnimationFrame(raf);
+      if (tgr < gr) gr = tgr;
+      if (tsh < sh) sh = tsh;
+      tween("sh", tsh, 900, function () { tween("gr", tgr, 900); });
+    }
+    SCR.b = go;
+    gam.addEventListener("input", draw);
+    go(1);
+  })();
+
+  /* removing interference vs restoring the signal: Fig. 2c. [rho, recovery %, s.e. %] */
+  (function () {
+    var D = {
+      sd:   { ssr: [3.11, 56, 0], traj: [0.23, 57, 2.5], orc: [0.15, 58, 2.1], res: [0.656, 81, 5.4] },
+      flux: { ssr: [11.8, 58, 0], traj: [0.25, 54, 4.3], orc: [0.11, 57, 4.3], res: [0.490, 81, 5.5] }
+    };
+    var svg = document.getElementById("ich"), NS = "http://www.w3.org/2000/svg";
+    var L = 52, R = 404, T = 18, Bt = 282, X0 = Math.log(20), X1 = Math.log(0.062);
+    function x(r) { return L + (X0 - Math.log(r)) / (X0 - X1) * (R - L); }
+    function y(v) { return Bt - (v - 30) / 70 * (Bt - T); }
+    function mk(n, a, p) { var e = document.createElementNS(NS, n); for (var k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; }
+    [40, 60, 80, 100].forEach(function (v) { mk("line", { x1: L, x2: R, y1: y(v), y2: y(v), "class": "c-grid" }); mk("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", "class": "c-tick" }).textContent = v; });
+    [10, 1, 0.1].forEach(function (r) { mk("line", { x1: x(r), x2: x(r), y1: T, y2: Bt, "class": "c-grid" }); mk("text", { x: x(r), y: Bt + 18, "text-anchor": "middle", "class": "c-tick" }).textContent = r; });
+    mk("text", { x: (L + R) / 2, y: Bt + 40, "text-anchor": "middle", "class": "c-ax" }).textContent = "interference ρ, log scale, decreasing";
+    var yl = mk("text", { x: 0, y: 0, "text-anchor": "middle", "class": "c-ax", transform: "translate(14 " + (T + Bt) / 2 + ") rotate(-90)" }); yl.textContent = "subject recovery (%)";
+    mk("defs", {}).innerHTML = '<marker id="mk-c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" class="f-a"/></marker>';
+    var trail = mk("path", { "class": "c-trail", "data-c": "2" });
+    var arrow = mk("line", { "class": "c-arrow", "marker-end": "url(#mk-c)", "data-c": "3" });
+    function pt(cls, c) { var g = mk("g", { "data-c": c }); return { g: g, e: mk("line", { "class": "c-err" + cls }, g), c: mk("circle", { r: 5.5, "class": "c-pt" + cls }, g), t: mk("text", { "class": "c-lab" + cls }, g) }; }
+    var P = { ssr: pt("", "1"), traj: pt("", "2"), orc: pt("", "2"), res: pt(" a", "3") };
+    P.ssr.t.textContent = "SSR"; P.traj.t.textContent = "4 templates"; P.orc.t.textContent = "test-fit"; P.res.t.textContent = "4 templates × 1/γ";
+    var probe = mk("circle", { r: 10, "class": "c-probe" });
+    var m = "sd", step = 1, raf = null, pos = null;
+    function place(k, d) { var q = P[k], X = x(d[0]), Y = y(d[1]);
+      q.c.setAttribute("cx", X); q.c.setAttribute("cy", Y);
+      q.e.setAttribute("x1", X); q.e.setAttribute("x2", X); q.e.setAttribute("y1", y(d[1] - d[2])); q.e.setAttribute("y2", y(d[1] + d[2]));
+      return [X, Y]; }
+    function layout() {
+      var d = D[m], s = place("ssr", d.ssr), t = place("traj", d.traj), o = place("orc", d.orc), r = place("res", d.res);
+      P.ssr.t.setAttribute("x", s[0]); P.ssr.t.setAttribute("y", s[1] - 16); P.ssr.t.setAttribute("text-anchor", "middle");
+      P.traj.t.setAttribute("x", t[0]); P.traj.t.setAttribute("y", t[1] + 34); P.traj.t.setAttribute("text-anchor", "middle");
+      P.orc.t.setAttribute("x", o[0] + 8); P.orc.t.setAttribute("y", o[1] - 14); P.orc.t.setAttribute("text-anchor", "end");
+      P.res.t.setAttribute("x", r[0] - 14); P.res.t.setAttribute("y", r[1] + 4); P.res.t.setAttribute("text-anchor", "end");
+      trail.setAttribute("d", "M" + s + "L" + t + "L" + o);
+      arrow.setAttribute("x1", t[0]); arrow.setAttribute("y1", t[1] - 10); arrow.setAttribute("x2", r[0]); arrow.setAttribute("y2", r[1] + 12);
+    }
+    function target(s) { var d = D[m]; return s === 1 ? d.ssr : s === 2 ? d.orc : d.res; }
+    function setProbe(d) { pos = d; probe.setAttribute("cx", x(d[0])); probe.setAttribute("cy", y(d[1])); }
+    function legs(s) { var d = D[m]; return s === 2 ? [d.ssr, d.traj, d.orc] : s === 3 ? [d.orc, d.traj, d.res] : [pos || d.ssr, d.ssr]; }
+    function animate(path) {
+      cancelAnimationFrame(raf);
+      if (reduce || path.length < 2) { setProbe(path[path.length - 1]); return; }
+      var i = 0, t0 = null, ms = 700;
+      function f(t) { if (t0 === null) t0 = t; var u = Math.min(1, (t - t0) / ms), e = u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+        var a = path[i], b = path[i + 1], lr = Math.log(a[0]) + (Math.log(b[0]) - Math.log(a[0])) * e;
+        setProbe([Math.exp(lr), a[1] + (b[1] - a[1]) * e]);
+        if (u < 1) raf = requestAnimationFrame(f); else if (++i < path.length - 1) { t0 = null; raf = requestAnimationFrame(f); } }
+      raf = requestAnimationFrame(f);
+    }
+    function f2(v) { return v >= 1 ? v.toFixed(1) : v.toFixed(2); }
+    function read() { var d = D[m], name = m === "sd" ? "SD3.5" : "FLUX", txt;
+      if (step === 1) txt = name + ", plain SSR: interference ρ = " + f2(d.ssr[0]) + ", recovery " + d.ssr[1] + "\u00a0%.";
+      else if (step === 2) txt = name + ": ρ falls from " + f2(d.ssr[0]) + " to " + f2(d.traj[0]) + " with four templates and to " + f2(d.orc[0]) + " when fit on the test prompts. Recovery stays between " + Math.min(d.ssr[1], d.traj[1], d.orc[1]) + " and " + Math.max(d.ssr[1], d.traj[1], d.orc[1]) + "\u00a0%.";
+      else txt = name + ": rescaling the four-template router raises ρ from " + f2(d.traj[0]) + " to " + f2(d.res[0]) + " and recovery from " + d.traj[1] + " to " + d.res[1] + "\u00a0%.";
+      document.getElementById("iread").textContent = txt + " Bars show paired standard errors.";
+    }
+    function go(s, instant) {
+      var back = s < step; step = s;
+      document.querySelectorAll("#isteps .step").forEach(function (b) { b.setAttribute("aria-pressed", String(+b.dataset.s === s)); });
+      svg.querySelectorAll("[data-c]").forEach(function (e) { e.style.opacity = +e.getAttribute("data-c") <= s ? 1 : 0; });
+      read();
+      if (instant || back) { cancelAnimationFrame(raf); setProbe(target(s)); } else animate(legs(s));
+    }
+    SCR.c = go;
+    document.querySelectorAll("#iseg button").forEach(function (b) { b.addEventListener("click", function () {
+      m = b.dataset.m; document.querySelectorAll("#iseg button").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+      layout(); go(step, true); }); });
+    layout(); go(1, true);
+  })();
+
+  /* KaTeX + BibTeX copy */
+  window.addEventListener("load", function () {
+    if (!window.katex) return;
+    document.querySelectorAll("[data-tex]").forEach(function (e) { katex.render(e.getAttribute("data-tex"), e, { throwOnError: false }); });
+  });
+  document.getElementById("copybib").addEventListener("click", function () {
+    var b = this;
+    navigator.clipboard.writeText(document.getElementById("bibtex").textContent).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); });
+  });
+})();
+</script>
+</body>
+</html>

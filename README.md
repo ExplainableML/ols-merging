@@ -3,6 +3,7 @@
 # Rescaling OLS-Merged Adapters To Improve Personalized Image Generation
 
 [![Paper](https://img.shields.io/badge/paper-arxiv.2611.22969-B31B1B.svg)](https://arxiv.org/pdf/2611.22969)
+[![Project page](https://img.shields.io/badge/project-page-5a005b.svg)](https://explainableml.github.io/ols-merging/)
 
 <br/>
 
